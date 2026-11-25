@@ -44,7 +44,7 @@ jobs:
             echo "Diff: https://github.com/${GITHUB_REPOSITORY}/compare/main...AHouseOfBards:Bonfire-JellyProfiles:main"
             echo
             echo '```'
-            git log --no-merges --format='%h %ad %s' --date=short HEAD..upstream/main | head -60
+            git log -60 --no-merges --format='%h %ad %s' --date=short HEAD..upstream/main
             echo '```'
             echo
             echo "Review, then merge locally — see FORK.md. This issue is updated daily and can be closed after the merge."
