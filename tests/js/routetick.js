@@ -53,6 +53,8 @@ function build(opts) {
     const selectors = [];
     const storageKeys = [];
     const timers = [];
+    const documentEvents = {};
+    const windowEvents = {};
 
     function makeClassList(set) {
         set = set || new Set();
@@ -137,7 +139,8 @@ function build(opts) {
             stringify: JSON.stringify
         },
         document: {
-            addEventListener() {}, removeEventListener() {},
+            addEventListener(name, fn) { (documentEvents[name] || (documentEvents[name] = [])).push(fn); }, removeEventListener() {},
+            visibilityState: 'visible',
             querySelector: sel => { counts.querySelector++; selectors.push(sel); return null; },
             querySelectorAll: sel => { counts.querySelectorAll++; selectors.push(sel); return []; },
             getElementById: id => { counts.getElementById++; return byId[id] || null; },
@@ -162,7 +165,7 @@ function build(opts) {
         },
         Date, Math, Object, Array, String, Number, Boolean, RegExp, Error, Promise, Set, Map
     };
-    sandbox.addEventListener = function () {};
+    sandbox.addEventListener = function (name, fn) { (windowEvents[name] || (windowEvents[name] = [])).push(fn); };
     sandbox.removeEventListener = function () {};
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
@@ -189,7 +192,7 @@ function build(opts) {
         storageKeys.length = 0;
     }
 
-    return { plugin, counts, selectors, storageKeys, reset, sandbox };
+    return { plugin, counts, selectors, storageKeys, reset, sandbox, documentEvents, windowEvents };
 }
 
 main();
@@ -488,6 +491,48 @@ ok('and parses no JSON per tick ('
    withDevice.counts.jsonParse === 0);
 
 console.log('\n── But it still notices the things it exists to notice ─────────');
+
+const retained = build({});
+retained.plugin._switcherPrefs = { askOnStartup: false, location: 'button' };
+retained.plugin._panicLinkAvailable = false;
+retained.plugin._libraryArtLoaded = true;
+retained.plugin.isProfileSessionActive = () => true;
+let shownFor = '';
+retained.plugin.evaluateFloatingBubbleVisibility = type => { shownFor = type; };
+let laidOut = false;
+const oldPlayer = { getClientRects: () => laidOut ? [{}] : [] };
+const realQuery = retained.sandbox.document.querySelector;
+retained.sandbox.document.querySelector = sel => sel === OSD ? oldPlayer : realQuery(sel);
+const realQueryAll = retained.sandbox.document.querySelectorAll;
+retained.sandbox.document.querySelectorAll = sel => sel === OSD ? [oldPlayer] : realQueryAll(sel);
+retained.plugin.checkRoute();
+ok('a retained hidden player does not hide the icon on home', shownFor === 'home');
+laidOut = true;
+retained.plugin.checkRoute();
+ok('a visible player still hides the icon before its URL changes', shownFor === 'videoosd');
+laidOut = false;
+retained.plugin.checkRoute();
+ok('ending playback restores the icon without a page reload', shownFor === 'home');
+retained.sandbox.document.querySelectorAll = sel => sel === OSD
+    ? [oldPlayer, { getClientRects: () => [{}] }] : realQueryAll(sel);
+retained.plugin.checkRoute();
+ok('a hidden cached player cannot mask a second visible player', shownFor === 'videoosd');
+
+const resumed = build({});
+let resumeChecks = 0;
+resumed.plugin.checkRoute = () => { resumeChecks++; };
+resumed.plugin.bindEvents();
+resumed.plugin._headerContainer = { stale: true };
+resumed.plugin._geoAnchor = { stale: true };
+resumed.sandbox.document.visibilityState = 'hidden';
+(resumed.documentEvents.visibilitychange || []).forEach(fn => fn());
+ok('backgrounding does not rebuild the header', resumeChecks === 0);
+resumed.sandbox.document.visibilityState = 'visible';
+(resumed.documentEvents.visibilitychange || []).forEach(fn => fn());
+ok('returning to a long-open app rechecks the icon immediately', resumeChecks === 1);
+ok('returning drops stale header and geometry anchors', resumed.plugin._headerContainer === null && resumed.plugin._geoAnchor === null);
+(resumed.windowEvents.pageshow || []).forEach(fn => fn());
+ok('restoring a cached page also rechecks the icon', resumeChecks === 2);
 
 // The poll is not decoration. It is the only thing that sees these, because none of them
 // fires an event: dropping the work must not drop the watch.

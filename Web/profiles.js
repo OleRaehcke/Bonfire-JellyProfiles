@@ -1675,6 +1675,24 @@
             window.addEventListener('popstate', doCheck);
             window.addEventListener('hashchange', doCheck);
 
+            // A long-lived iOS web view may resume without navigating. Its cached
+            // header can still be attached while the app has rebuilt or hidden it.
+            // Re-find anchors once on resume instead of waiting for the poll/cache.
+            const resumeUi = () => {
+                this._headerContainer = null;
+                this._headerSearchedAt = 0;
+                this._headerCheckedAt = 0;
+                this._headerAnchorWaitFrom = undefined;
+                this._geoAnchor = null;
+                this._geoSearchedAt = 0;
+                this._fallbackPosDirty = true;
+                doCheck();
+            };
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') resumeUi();
+            });
+            window.addEventListener('pageshow', resumeUi);
+
             // The corner-pill fallback is placed by geometry, so its position is stale
             // only when the viewport changes — a rotation on a phone, a window resize.
             // Marking it here is what lets the route tick stop recomputing it.
@@ -2034,9 +2052,13 @@
             // was reaching for. Verified against jellyfin-web 10.11 —
             // src/controllers/playback/video/index.html — and recorded in
             // tests/upstream-selectors.json.
-            const hasOsdDom = !!document.querySelector(
+            // Jellyfin caches old views. A hidden player's controls may remain in
+            // the DOM indefinitely, so presence alone would hide the profile icon
+            // until a reload. Check every match: a cached hidden player can come
+            // before the live one. This remains one indexed query per poll tick.
+            const hasOsdDom = Array.prototype.some.call(document.querySelectorAll(
                 '.videoOsdBottom, .osdControls, .upNextContainer, .btnExitVideo'
-            );
+            ), el => this._isLaidOut(el));
 
             // ── Admin / server-management pages ─────────────────────────────────
             // Exception: our own plugin settings page (configurationpage?name=Bonfire) is
