@@ -1,4 +1,7 @@
 {
+  "profileForm.devicesUnavailable": "Nie udało się wczytać urządzeń. Obecne ograniczenia zostaną zachowane.",
+  "profileForm.detailsUnavailable": "Nie udało się wczytać ustawień profilu. Spróbuj ponownie.",
+  "profileForm.savedRating": "Zapisana klasyfikacja ({rating})",
   "common.cancel": "Anuluj",
   "common.confirm": "Potwierdź",
   "common.back": "Wróć",

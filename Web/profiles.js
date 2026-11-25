@@ -256,6 +256,9 @@
         'profileForm.artworkExplainer': 'A library tile takes its picture from whatever is inside the library — which can be something this profile is not allowed to open. <strong>Picture</strong> puts an image you choose on the tile instead, and <strong>Hidden</strong> leaves just the icon and the name.',
         'profileForm.allowedDevices': 'Allowed Devices',
         'profileForm.allDevicesAllowed': 'All Devices Allowed',
+        'profileForm.devicesUnavailable': 'Devices could not be loaded. Existing restrictions will be kept.',
+        'profileForm.detailsUnavailable': 'Profile settings could not be loaded. Try again.',
+        'profileForm.savedRating': 'Saved rating ({rating})',
         'profileForm.oneDeviceAllowed': '1 Device Allowed',
         'profileForm.devicesAllowed': '{count} Devices Allowed',
         'profileForm.noDevicesYet': 'No devices found for your account yet',
@@ -1196,9 +1199,16 @@
             const headers = this.getAuthHeaders(masterState.token);
             this._sharedForm = Promise.all([
                 fetch(apiClient.getUrl('plugins/profiles/libraries'), { headers })
-                    .then(res => res.json()),
+                    .then(res => {
+                        if (!res.ok) throw new Error(t('profileForm.detailsUnavailable'));
+                        return res.json();
+                    }).then(data => {
+                        if (!Array.isArray(data)) throw new Error(t('profileForm.detailsUnavailable'));
+                        return data;
+                    }),
                 fetch(apiClient.getUrl('plugins/profiles/devices'), { headers })
-                    .then(res => res.json()).catch(() => []),
+                    .then(res => res.ok ? res.json() : null)
+                    .then(data => Array.isArray(data) ? data : null).catch(() => null),
                 this.fetchLibraryTags(apiClient, masterState.token, masterState.masterUserId),
                 this.fetchAvatarLibrary(apiClient, masterState.token)
             ]).then(([libraries, devices, libraryTags, avatarLibrary]) => ({
@@ -1277,9 +1287,19 @@
             const isEdit = mode === 'edit';
             const p = isEdit ? '' : 'create-';
             const boxClass = isEdit ? 'device-checkbox' : 'create-device-checkbox';
+            const loaded = Array.isArray(devices);
+            const allowed = isEdit && profile ? (profile.allowedDeviceIds || []) : [];
+            const options = loaded ? devices.slice() : [];
+            // An allowed device may be offline or absent from the returned list. Keep a
+            // checked row for it so saving an unrelated field does not revoke it.
+            allowed.forEach(id => {
+                if (loaded && !options.some(dev => String(dev.deviceId || dev.DeviceId || '').toLowerCase() === id.toLowerCase())) {
+                    options.push({ deviceId: id, deviceName: t('profileForm.unknownDevice') });
+                }
+            });
 
-            const items = (devices && devices.length > 0)
-                ? devices.map(dev => {
+            const items = !loaded ? `<div role="status">${t('profileForm.devicesUnavailable')}</div>`
+                : options.length > 0 ? options.map(dev => {
                     const deviceId = dev.deviceId || dev.DeviceId || '';
                     const deviceName = dev.deviceName || dev.DeviceName || t('profileForm.unknownDevice');
                     const client = dev.client || dev.Client || t('profileForm.unknownClient');
@@ -1291,9 +1311,7 @@
                         ? lastSeenDate.toLocaleDateString() : t('profileForm.unknown');
                     // Both spellings, because the list can come from the plugin's own
                     // camelCase JSON or straight off a Jellyfin DTO.
-                    const isChecked = isEdit && profile && profile.allowedDeviceIds
-                        && (profile.allowedDeviceIds.includes(deviceId)
-                            || (dev.DeviceId && profile.allowedDeviceIds.includes(dev.DeviceId)));
+                    const isChecked = allowed.some(id => id.toLowerCase() === deviceId.toLowerCase());
                     // Housekeeping actions belong to the edit form only: the create form is
                     // listing devices to tick, and a half-made profile is the wrong place to
                     // be reorganising the household's hardware.
@@ -1333,7 +1351,7 @@
                     <label>${t('profileForm.allowedDevices')}</label>
                     <div class="devices-dropdown-container" style="position: relative;">
                         <div id="${p}devices-dropdown-trigger" class="devices-dropdown-trigger" tabindex="0" role="button" aria-expanded="false">
-                            <span id="${p}devices-dropdown-selected-text">${t('profileForm.allDevicesAllowed')}</span>
+                            <span id="${p}devices-dropdown-selected-text">${t(loaded ? 'profileForm.allDevicesAllowed' : 'profileForm.devicesUnavailable')}</span>
                         </div>
                         <div id="${p}devices-dropdown-list" class="devices-dropdown-list" style="display: none;">
                             ${items}
@@ -1367,12 +1385,16 @@
                     : maxRating === Number(value);
                 return `<option value="${value}" ${current ? 'selected' : ''}>${t(key)}</option>`;
             }).join('\n                            ');
+            // Jellyfin ratings are not limited to these five presets. A missing option
+            // makes HTML select the first one, which would remove the saved limit.
+            const saved = typeof maxRating === 'number' && [6, 10, 14, 17].indexOf(maxRating) === -1
+                ? `<option value="${maxRating}" selected>${t('profileForm.savedRating', { rating: maxRating })}</option>` : '';
 
             return `
                 <div class="form-group">
                     <label for="${id}">${t('profileForm.maximumRating')}</label>
                     <select id="${id}">
-                            ${opts}
+                            ${opts}${saved}
                     </select>
                 </div>
             `;
@@ -5862,7 +5884,13 @@
 
             Promise.all([
                 this.fetchSharedFormData(apiClient, masterState),
-                fetch(userUrl, { headers: this.getAuthHeaders(masterState.token) }).then(res => res.json())
+                fetch(userUrl, { headers: this.getAuthHeaders(masterState.token) }).then(res => {
+                    if (!res.ok) throw new Error(t('profileForm.detailsUnavailable'));
+                    return res.json();
+                }).then(data => {
+                    if (!data || !(data.Policy || data.policy)) throw new Error(t('profileForm.detailsUnavailable'));
+                    return data;
+                })
             ])
             .then(([shared, userDetails]) => [shared.libraries, userDetails, shared.devices, shared.libraryTags, shared.avatarLibrary])
             .then(([libraries, userDetails, devices, libraryTags, avatarLibrary]) => {
@@ -6131,7 +6159,9 @@
                     const checked = Array.from(content.querySelectorAll('.device-checkbox:checked'));
                     const txt = document.getElementById('devices-dropdown-selected-text');
                     if (txt) {
-                        if (checked.length === 0) {
+                        if (!Array.isArray(devices)) {
+                            txt.textContent = t('profileForm.devicesUnavailable');
+                        } else if (checked.length === 0) {
                             txt.textContent = t('profileForm.allDevicesAllowed');
                         } else if (checked.length === 1) {
                             txt.textContent = t('profileForm.oneDeviceAllowed');
@@ -6345,10 +6375,14 @@
                         // An empty array tells the server "allow no libraries",
                         // while null means "inherit all accessible libraries from master".
                         checkedLibs = rawLibs.length > 0 ? rawLibs : null;
-                        checkedDevices = [];
-                        content.querySelectorAll('.device-checkbox:checked').forEach(cb => {
-                            checkedDevices.push(cb.value);
-                        });
+                        // Null means unchanged; [] explicitly removes restrictions. A
+                        // failed request must never be converted into unrestricted access.
+                        if (Array.isArray(devices)) {
+                            checkedDevices = [];
+                            content.querySelectorAll('.device-checkbox:checked').forEach(cb => {
+                                checkedDevices.push(cb.value);
+                            });
+                        }
                     }
                     const lockoutSel = document.getElementById('edit-lockout-select');
                     const lockoutMinutes = lockoutSel ? parseInt(lockoutSel.value, 10) : undefined;

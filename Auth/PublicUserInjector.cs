@@ -112,7 +112,7 @@ namespace Jellyfin.Profiles.Auth
                 logger?.LogInformation(
                     "ProfilesPlugin: user list requested by device {DeviceId}, which nobody has signed in on yet. "
                     + "Sign in as the account that owns the profiles once on this device.",
-                    deviceId);
+                    LogValue.Clean(deviceId));
                 return none;
             }
 
@@ -145,7 +145,7 @@ namespace Jellyfin.Profiles.Auth
                 logger?.LogInformation(
                     "ProfilesPlugin: user list requested by device {DeviceId}, last used by {UserId} "
                     + "(per {Source}), which is not a Bonfire account. Nothing added.",
-                    deviceId, seenUserId, seenFrom);
+                    LogValue.Clean(deviceId), seenUserId, seenFrom);
                 return none;
             }
 
@@ -170,7 +170,7 @@ namespace Jellyfin.Profiles.Auth
             logger?.LogInformation(
                 "ProfilesPlugin: user list requested by device {DeviceId}; resolved via {Source} to the "
                 + "household of {MasterId} with {Count} member(s).",
-                deviceId, seenFrom, masterId, household.Count);
+                LogValue.Clean(deviceId), seenFrom, masterId, household.Count);
 
             return household;
         }
@@ -273,7 +273,16 @@ namespace Jellyfin.Profiles.Auth
                     // is how a client ends up unable to parse its own login screen.
                     var dto = userManager.GetUserDto(user, remoteEndPoint);
                     var node = JsonNode.Parse(JsonSerializer.Serialize(dto, serializerOptions));
-                    if (node == null) continue;
+                    if (node is not JsonObject card) continue;
+                    // This is an anonymous endpoint. Keep an explicit allow-list so
+                    // new private UserDto fields in a future Jellyfin cannot leak.
+                    var publicFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        "Id", "Name", "ServerId", "PrimaryImageTag", "PrimaryImageAspectRatio",
+                        "HasPassword", "HasConfiguredPassword", "HasConfiguredEasyPassword"
+                    };
+                    foreach (var field in card.Select(pair => pair.Key).ToArray())
+                        if (!publicFields.Contains(field)) card.Remove(field);
 
                     // Show the name the household typed, not the system username.
                     //

@@ -13,7 +13,15 @@ namespace Jellyfin.Profiles.Models
         /// Hides the avatar colour behind the picture. Null = leave unchanged.
         /// </summary>
         public bool? TransparentAvatar { get; set; }
-        public string? MaxParentalRating { get; set; }
+        private string? _maxParentalRating;
+        /// <summary>Omitted leaves the rating unchanged; explicit null clears it.</summary>
+        public string? MaxParentalRating
+        {
+            get => _maxParentalRating;
+            set { _maxParentalRating = value; HasMaxParentalRating = true; }
+        }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasMaxParentalRating { get; private set; }
         /// <summary>
         /// Library ids, as strings, parsed by the controller (ProfilesBaseController.ParseFolderIds).
         /// <para>
@@ -24,7 +32,14 @@ namespace Jellyfin.Profiles.Models
         /// /libraries used to list, put exactly such an entry in the form.
         /// </para>
         /// </summary>
-        public List<string>? EnabledFolders { get; set; }
+        private List<string>? _enabledFolders;
+        public List<string>? EnabledFolders
+        {
+            get => _enabledFolders;
+            set { _enabledFolders = value; HasEnabledFolders = true; }
+        }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasEnabledFolders { get; private set; }
         /// <summary>Tags this profile is blocked from seeing. Null = leave unchanged.</summary>
         public List<string>? BlockedTags { get; set; }
         /// <summary>When non-empty, restricts this profile to items carrying one of these tags. Null = leave unchanged.</summary>

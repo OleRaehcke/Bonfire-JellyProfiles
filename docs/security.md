@@ -14,9 +14,11 @@ off from a browser.
   account that owns it — remote access, access schedules, bitrate, downloads, Live TV. A
   profile never gets more than its account.
 - **PINs.** Every switch and every sign-in checks the PIN on the server.
-  - The web switcher allows 5 wrong PINs per 15 minutes from one address, and 10 per
-    profile from all addresses together.
-  - Other apps' sign-in screens allow 5 per 15 minutes and 20 a day, per account.
+  - All PIN entry points share 5 attempts per 15 minutes and 20 per day, per account:
+    the web switcher, PIN verification, management actions and other apps.
+  - A PIN-free LAN exception does not reset the account's attempt count.
+  - Other apps accept a PIN only on a device the household has already signed in on.
+    New devices use the main account's password.
 - **Other households.** Across a shared Bonfire, entering an account or a profile needs its
   PIN, or its owner's *Allow household switching on this network* while on the local
   network. Hidden profiles cannot be opened, only hidden.
@@ -31,14 +33,16 @@ off from a browser.
 - **Device restrictions.** A device is recognised by the id its app sends, and an app can
   send any id. Limiting a profile to the living-room TV keeps it off other devices in
   normal use, not from someone who copies that TV's id. The same goes for profiles with no
-  PIN on other apps' sign-in screens, which open only on a device the household has used.
-- **"Your home network".** It is whatever the Jellyfin server counts as local. Behind a
-  reverse proxy that is not listed under **Dashboard → Networking → Known Proxies**, every
-  visitor looks local, and every LAN bypass applies to all of them.
+  PIN on other apps' sign-in screens, and for PIN entry on those apps, which work only
+  on a device the household has used. A copied device ID still looks like that device.
+- **"Your home network".** Direct connections follow Jellyfin's local-network settings.
+  Forwarding headers from an unknown proxy do not enable Bonfire's LAN PIN exceptions.
+  Configure reverse proxies under **Dashboard → Networking → Known Proxies**.
 - **The profile screen itself.** It is a screen, not a lock. Anyone at a browser can do
   whatever the profile signed in there can do.
 - **Profile names on other apps.** With *TVs & Apps* on, a device the household has used
   is shown the household's profile names on its sign-in screen.
+  Bonfire adds only login-card fields, never policy, configuration or activity history.
 
 ## For administrators
 

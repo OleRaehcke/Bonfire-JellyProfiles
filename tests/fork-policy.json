@@ -1,0 +1,39 @@
+{
+  "purpose": "Private LAN server for two household members using iPhone and iPad; optional future projector.",
+  "scope": "Security corrections to existing profiles. No SMTP, email reset or new external services.",
+  "review": {
+    "baseline": "0a2e8cbd1c6775548c9e1701f46e61bf2197f5b4",
+    "inspected": "2b2aca85d9e4e366941a632ffbb5c45f08165bff",
+    "complete": false,
+    "note": "Selected security corrections are reimplemented. This is not a full audit of all changes through 2.1.1. Advance baseline only after recording a decision for remaining relevant changes."
+  },
+  "watchPaths": [
+    "Auth", "Controllers", "Models", "Configuration", "Web/profiles.js",
+    "Web/profilesDashboard.html", "Jellyfin.Profiles.csproj", ".github/workflows",
+    "tests/run.sh", "tests/run.ps1"
+  ],
+  "decisions": [
+    { "topic": "Shared PIN allowance, including management and native clients", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs", "tests/cs/clientpin/Program.cs"] },
+    { "topic": "Disabled profile and household accounts", "action": "reimplemented", "tests": ["tests/cs/clientpin/Program.cs"] },
+    { "topic": "Preserve rating and device restrictions on edit and partial requests", "action": "reimplemented", "tests": ["tests/js/profileguards.js", "tests/cs/profilesecurity/Program.cs"] },
+    { "topic": "Malformed PIN hashes and bounded verification work", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs"] },
+    { "topic": "Disjoint allowed tags must not widen access", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs"] },
+    { "topic": "Anonymous user-list privacy", "action": "reimplemented", "tests": ["tests/cs/publicusers/Program.cs"] },
+    { "topic": "Trusted proxy handling for LAN exceptions", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs"] },
+    { "topic": "Bound and sanitize untrusted log fields", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs"] },
+    { "topic": "Native sign-ins inherit current owner restrictions", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs"] },
+    { "topic": "Device record bounds and household isolation", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs", "tests/cs/publicusers/Program.cs"] },
+    { "topic": "Last-wins parsing of repeated authorization fields", "action": "reimplemented", "tests": ["tests/cs/profilesecurity/Program.cs"] },
+    { "topic": "Email reset, SMTP, themes editor, time limits and extra account features", "action": "excluded", "reason": "Outside the agreed scope; no additional external services." }
+  ],
+  "protectedFiles": {
+    "AGENTS.md": "dcad255308e1866d174df4a4b78a1aaf885fc5fee9683abe187ca561ddde1e72",
+    ".github/workflows/fork-release.yml": "26ebdedcea373a1d02ab44b2675af004e139e83af7155fee5859cf43c9943b9d"
+  },
+  "pluginPackages": {
+    "Jellyfin.Controller": "10.11.5",
+    "Jellyfin.Model": "10.11.5",
+    "Jellyfin.Common": "10.11.5",
+    "Jellyfin.Extensions": "10.11.5"
+  }
+}

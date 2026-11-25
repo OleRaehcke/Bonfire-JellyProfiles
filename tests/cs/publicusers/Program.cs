@@ -112,12 +112,11 @@ Ok("a profile is added to an empty list", produced != null);
 var json = produced == null ? "" : Encoding.UTF8.GetString(produced);
 Console.WriteLine("        " + (json.Length > 150 ? json.Substring(0, 150) + "…" : json));
 
-// The two that crashed the app, checked as values rather than as "it looks like JSON".
-Ok("enums are written as strings, not integers",
-   json.Contains("\"JoinGroups\"", StringComparison.Ordinal),
-   "SyncPlayAccess came out as a number — no JsonStringEnumConverter");
-Ok("enum arrays too", json.Contains("\"Movie\"", StringComparison.Ordinal));
-Ok("and nested configuration enums", json.Contains("\"Always\"", StringComparison.Ordinal));
+// This endpoint is anonymous. A login card needs identity and password flags,
+// never a profile's restrictions, preferences or activity history.
+Ok("an anonymous login list does not disclose policy", !json.Contains("\"Policy\"", StringComparison.Ordinal));
+Ok("or viewing restrictions", !json.Contains("\"JoinGroups\"", StringComparison.Ordinal) && !json.Contains("\"Movie\"", StringComparison.Ordinal));
+Ok("or configuration", !json.Contains("\"Configuration\"", StringComparison.Ordinal));
 
 Ok("Guids are dashless, the way Jellyfin writes them",
    json.Contains("8e3cdfa579a84bb9bd9a0e96b7dc974a", StringComparison.OrdinalIgnoreCase),
@@ -163,8 +162,9 @@ if (parsed != null)
     Ok("with exactly one user in it", parsed.Length == 1, parsed.Length.ToString());
     Ok("the id survives", parsed[0].Id == profileId);
     Ok("the name survives", parsed[0].Name == "Bardkids");
-    Ok("and the enum survives as its own value",
-       parsed[0].Policy?.SyncPlayAccess == SyncPlayUserAccessType.JoinGroups);
+    // UserDto constructs a default policy even when the JSON has none. It must
+    // not contain the private values the source DTO carried.
+    Ok("and the private policy was not copied", parsed[0].Policy?.SyncPlayAccess != SyncPlayUserAccessType.JoinGroups);
 }
 
 Console.WriteLine();
@@ -174,8 +174,8 @@ var camel = Encoding.UTF8.GetString(Run("application/json; profile=\"CamelCase\"
 Ok("camelCase is honoured when the response asked for it",
    camel.Contains("\"name\"", StringComparison.Ordinal)
    && !camel.Contains("\"Name\"", StringComparison.Ordinal));
-Ok("and camelCase still writes enums as strings",
-   camel.Contains("\"JoinGroups\"", StringComparison.Ordinal));
+Ok("and camelCase does not expose policy or preferences either",
+   !camel.Contains("\"policy\"", StringComparison.Ordinal) && !camel.Contains("\"configuration\"", StringComparison.Ordinal));
 
 UserDto[] camelParsed = null;
 try { camelParsed = JsonSerializer.Deserialize<UserDto[]>(camel, JsonDefaults.CamelCaseOptions); }

@@ -175,8 +175,8 @@ namespace Jellyfin.Profiles.Auth
                 _logger.LogInformation(
                     "ProfilesPlugin: sign-in as {Name} from device {DeviceId}, which no household has "
                     + "signed in on, so there is no way to tell which profile was meant.",
-                    username,
-                    string.IsNullOrEmpty(sent) ? "(none sent)" : sent);
+                    LogValue.Clean(username),
+                    LogValue.Clean(string.IsNullOrEmpty(sent) ? "(none sent)" : sent));
                 throw Decline();
             }
 
@@ -198,7 +198,7 @@ namespace Jellyfin.Profiles.Auth
             {
                 _logger.LogWarning(
                     "ProfilesPlugin: {Name} resolved to profile {ProfileId}, which no longer exists.",
-                    username, mapping.ProfileUserId);
+                    LogValue.Clean(username), mapping.ProfileUserId);
                 throw Decline();
             }
 
@@ -230,7 +230,15 @@ namespace Jellyfin.Profiles.Auth
         private Task<ProviderAuthenticationResult> AuthenticateResolved(
             string password, User resolvedUser, PluginConfiguration? config, string? deviceId)
         {
+            if (Jellyfin.Data.UserEntityExtensions.HasPermission(resolvedUser,
+                    Jellyfin.Database.Implementations.Enums.PermissionKind.IsDisabled)) throw Decline();
             var mapping = FindSubProfile(config, resolvedUser.Id);
+            if (mapping != null && _services?.GetService(typeof(IUserManager)) is IUserManager userManager)
+            {
+                var owner = userManager.GetUserById(mapping.MasterUserId);
+                if (owner != null && Jellyfin.Data.UserEntityExtensions.HasPermission(owner,
+                        Jellyfin.Database.Implementations.Enums.PermissionKind.IsDisabled)) throw Decline();
+            }
 
             // A master with a PIN of its own, which is a different case entirely: it keeps a
             // real Jellyfin password and must go on being able to use it.
@@ -255,7 +263,8 @@ namespace Jellyfin.Profiles.Auth
                 // against the throttle. A master's ordinary password sign-in, on the web or
                 // anywhere else, comes through here too and must never use up the PIN
                 // allowance or be slowed by it.
-                if (master != null && !Plugin.IsPanicDisabled && LooksLikePin(password))
+                if (master != null && !Plugin.IsPanicDisabled && LooksLikePin(password)
+                    && DeviceRegistry.FindMaster(config, deviceId) == resolvedUser.Id)
                 {
                     if (!BeginPinAttempt(resolvedUser.Id))
                     {
@@ -310,7 +319,7 @@ namespace Jellyfin.Profiles.Auth
                     "ProfilesPlugin: refused a client sign-in to profile {ProfileId} from device "
                     + "{DeviceId} ({Reason}).",
                     mapping.ProfileUserId,
-                    string.IsNullOrEmpty(deviceId) ? "(none sent)" : deviceId,
+                    LogValue.Clean(string.IsNullOrEmpty(deviceId) ? "(none sent)" : deviceId),
                     access);
 
                 // Declined with the message every other refusal carries, so a response
@@ -350,14 +359,14 @@ namespace Jellyfin.Profiles.Auth
                         + "which this household has not signed in on. Set a PIN on the profile to allow "
                         + "entry from anywhere.",
                         mapping.ProfileUserId,
-                        string.IsNullOrEmpty(deviceId) ? "(none sent)" : deviceId);
+                        LogValue.Clean(string.IsNullOrEmpty(deviceId) ? "(none sent)" : deviceId));
                     throw Decline();
                 }
 
                 _logger.LogInformation(
                     "ProfilesPlugin: profile {ProfileId} opened with no PIN on {DeviceId}, a device this "
                     + "household uses.",
-                    mapping.ProfileUserId, deviceId);
+                    mapping.ProfileUserId, LogValue.Clean(deviceId));
                 return Task.FromResult(new ProviderAuthenticationResult { Username = resolvedUser.Username });
             }
 
@@ -365,13 +374,16 @@ namespace Jellyfin.Profiles.Auth
             // key derivation on it or an attempt from the allowance.
             if (!LooksLikePin(password)) throw Decline();
 
+            // Knowing a four-digit PIN must not make a new device a household device.
+            // The account password remains available for enrolling a new client.
+            if (DeviceRegistry.FindMaster(config, deviceId) != mapping.MasterUserId) throw Decline();
+
             // Jellyfin's own lockout does not cover this: LoginAttemptsBeforeLockout is null
             // on every account Bonfire creates, and Jellyfin reads null as "never lock". A
             // four-digit PIN behind no limit at all is ten thousand requests from anywhere.
             // Counted per account rather than per address, so more addresses buy nothing.
             // The price is that somebody hammering a profile's name can pause PIN sign-in
-            // for it on other apps for a while; the web switcher is limited separately and
-            // is unaffected.
+            // for a while. Every PIN entry point uses the same account budget.
             if (!BeginPinAttempt(mapping.ProfileUserId))
             {
                 _logger.LogWarning(
@@ -444,22 +456,17 @@ namespace Jellyfin.Profiles.Auth
         /// <summary>
         /// Counts one PIN attempt against this account and says whether it may be made.
         /// Counted before the PIN is checked, so parallel guesses cannot all pass the check
-        /// together. Both windows are consulted every time.
+        /// together. Refused short-window requests do not spend daily attempts.
         /// </summary>
         private static bool BeginPinAttempt(Guid userId)
         {
-            var key = userId.ToString("N");
-            var shortWindow = Controllers.RateLimiter.ClientPin.TryBegin(key);
-            var day = Controllers.RateLimiter.ClientPinDaily.TryBegin(key);
-            return shortWindow && day;
+            return PinAttemptBudget.TryBegin(userId);
         }
 
         /// <summary>A PIN was right: the account's allowance starts again.</summary>
         private static void EndPinAttempt(Guid userId)
         {
-            var key = userId.ToString("N");
-            Controllers.RateLimiter.ClientPin.Reset(key);
-            Controllers.RateLimiter.ClientPinDaily.Reset(key);
+            PinAttemptBudget.Verified(userId);
         }
 
         /// <summary>

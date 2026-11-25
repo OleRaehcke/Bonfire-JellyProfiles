@@ -135,14 +135,16 @@ requests cannot all pass the limit together.
 | Bonfire | `POST /plugins/profiles/bonfire/join` | 3 | 15 minutes | address |
 | PIN | `POST /plugins/profiles/switch`, `POST /plugins/profiles/verify-pin` | 5 | 15 minutes | address + profile |
 | panic | `POST /plugins/profiles/panic` | 5 | 60 minutes | address |
-| client PIN | `POST /Users/AuthenticateByName` with a PIN | 5, and 20 a day | 15 minutes, 24 hours | account |
+| shared PIN | switch, verify-pin, master-PIN management checks and `POST /Users/AuthenticateByName` | 5, and 20 a day | 15 minutes, 24 hours | account, shared across entry points |
+| panic global | `POST /plugins/profiles/panic` | 200 | 60 minutes | whole server |
 
-The client PIN limit covers a PIN typed into another app's sign-in screen. Jellyfin's own
+The shared PIN limit also covers a PIN typed into another app's sign-in screen. Jellyfin's own
 lockout does not: `LoginAttemptsBeforeLockout` is unset on the accounts Bonfire creates,
 which Jellyfin treats as "never lock". When it is reached, the response is the usual
 `Invalid username or password`, and a master account's real password keeps working.
 
-A successful attempt resets that limiter for the address. The panic limiter is checked
+A verified PIN resets the account's PIN allowance; a PIN-free exception does not.
+The panic limit for the address is spent before the global limit. The panic limiter is checked
 **before** the code is compared, so a wrong code and a missing one are indistinguishable
 from the outside.
 
@@ -438,8 +440,8 @@ Updates settings for an existing sub-profile.
 | `pin` | string | No | New numeric PIN. Pass `""` to clear the PIN. Pass `null` to leave unchanged. |
 | `avatarColor` | string | No | New hex color code. |
 | `transparentAvatar` | boolean | No | Suppresses `avatarColor` behind the picture. Omit or send `null` to leave unchanged. |
-| `maxParentalRating` | string | No | New maximum parental rating code. Pass `null` to leave unchanged. |
-| `enabledFolders` | string[] (GUIDs) | No | Updated library GUIDs. Pass `null` to leave unchanged. |
+| `maxParentalRating` | string | No | Omit to keep the current limit. Explicit `null` clears it, subject to the master's limit. An unchanged rating preserves its sub-rating. |
+| `enabledFolders` | string[] (GUIDs) | No | Omit to keep the current libraries. Explicit `null` inherits the master's libraries; `[]` grants none. |
 | `blockedTags` | string[] | No | Updated blocked tags. Pass `[]` to clear, `null` to leave unchanged. Ignored for the master profile. |
 | `allowedTags` | string[] | No | Updated allow-list. Pass `[]` to clear, `null` to leave unchanged. Returns `400` if it shares no tags with the master's allow-list. Ignored for the master profile. |
 | `lockoutMinutes` | integer | No | New inactivity timeout in minutes. Pass `null` to leave unchanged. |
@@ -556,8 +558,9 @@ sets apart. Those names are kept in `QuickConnectSharedDeviceNames`, at most 500
 With `enableClientPinLogin` on, affected accounts have their `AuthenticationProviderId` set
 to Bonfire's provider, and it is restored when the setting is turned off.
 
-A **sub-profile** is opened by its PIN. One with no PIN is opened by an empty box, but only
-from a device its household has signed in on.
+A **sub-profile** is opened by its PIN only from a device its household has signed in on.
+One with no PIN is opened by an empty box on such a device. A new device must first sign
+in with the main account's password. Device IDs are client-supplied, not credentials.
 
 A sign-in screen offers a profile under the name its household gave it, and the app sends
 that name back. Jellyfin cannot resolve it, so it asks the provider with no user, and the

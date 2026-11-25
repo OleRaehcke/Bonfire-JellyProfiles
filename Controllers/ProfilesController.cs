@@ -70,8 +70,9 @@ namespace Jellyfin.Profiles.Controllers
 
             RecordDeviceActivity();
 
-            var remoteIp = HttpContext.Connection.RemoteIpAddress;
-            bool isLocal = remoteIp != null && _networkManager.IsInLocalNetwork(remoteIp);
+            var origin = Auth.RequestNetwork.Read(HttpContext, _networkManager.IsInLocalNetwork);
+            var remoteIp = origin.Address;
+            bool isLocal = origin.IsLocal;
 
             var localMapping = config.Mappings.FirstOrDefault(m => m.ProfileUserId == masterUserId);
             bool localHidesOthers = localMapping?.HideOthersSubProfilesFromMe ?? false;
@@ -115,10 +116,10 @@ namespace Jellyfin.Profiles.Controllers
                     // Only so the PIN field can warn that this PIN opens an account which
                     // can reach server settings. Sent for masters only; a sub-profile is
                     // never created with administrator rights.
-                    IsAdministrator = IsAdministratorAccount(linkedUser),
+                    IsAdministrator = linkedId == masterUserId && IsAdministratorAccount(linkedUser),
                     LockoutMinutes = linkedMapping?.LockoutMinutes ?? 5,
-                    MaxSubProfiles = GetMaxProfilesForUser(linkedId, config),
-                    BypassPinOnLocalNetwork = linkedMapping?.BypassPinOnLocalNetwork ?? false,
+                    MaxSubProfiles = linkedId == masterUserId ? GetMaxProfilesForUser(linkedId, config) : (int?)null,
+                    BypassPinOnLocalNetwork = linkedId == masterUserId && (linkedMapping?.BypassPinOnLocalNetwork ?? false),
                     AllowedDeviceIds = currentUserId == linkedId
                         ? (linkedMapping?.AllowedDeviceIds ?? new List<string>())
                         : new List<string>(),
@@ -180,7 +181,7 @@ namespace Jellyfin.Profiles.Controllers
                                 EnabledFolders = ownerView ? (m.EnabledFolders ?? new List<Guid>()) : new List<Guid>(),
                                 BlockedTags = ownerView ? (m.BlockedTags ?? new List<string>()) : new List<string>(),
                                 AllowedTags = ownerView ? (m.AllowedTags ?? new List<string>()) : new List<string>(),
-                                BypassPinOnLocalNetwork = m.BypassPinOnLocalNetwork,
+                                BypassPinOnLocalNetwork = linkedId == masterUserId && m.BypassPinOnLocalNetwork,
                                 AllowedDeviceIds = ownerView ? (m.AllowedDeviceIds ?? new List<string>()) : new List<string>(),
                                 IsBonfire = (linkedId != masterUserId),
                                 ProfileImage = ImageForViewer(m.ProfileImage, linkedId == masterUserId),
@@ -650,8 +651,9 @@ namespace Jellyfin.Profiles.Controllers
 
             var linkedMasterIds = GetLinkedMasterUserIds(callerMasterUserId, config);
 
-            var remoteIp = HttpContext.Connection.RemoteIpAddress;
-            bool isLocal = remoteIp != null && _networkManager.IsInLocalNetwork(remoteIp);
+            var origin = Auth.RequestNetwork.Read(HttpContext, _networkManager.IsInLocalNetwork);
+            var remoteIp = origin.Address;
+            bool isLocal = origin.IsLocal;
             var ip = remoteIp?.ToString() ?? "127.0.0.1";
 
             // Who may enter what, decided in one place for /switch, /verify-pin and /list.
@@ -740,18 +742,22 @@ namespace Jellyfin.Profiles.Controllers
                     {
                         return BadRequest("Invalid PIN code.");
                     }
+                    EndPinAttempt(rateLimitKey, request.ProfileId);
                 }
             }
 
-            EndPinAttempt(rateLimitKey, request.ProfileId);
             tAuth = sw.ElapsedMilliseconds;
 
             var targetUser = _userManager.GetUserById(request.ProfileId);
             if (targetUser == null) return NotFound("Underlying system user missing.");
+            if (_userManager.GetUserDto(targetUser, string.Empty).Policy.IsDisabled)
+                return BadRequest("This account is disabled.");
 
             // Inherit/synchronize streaming policies and configurations from master user dynamically during switch
             var targetMasterUserId = mapping != null ? mapping.MasterUserId : request.ProfileId;
             var masterUser = _userManager.GetUserById(targetMasterUserId);
+            if (masterUser != null && _userManager.GetUserDto(masterUser, string.Empty).Policy.IsDisabled)
+                return BadRequest("This household account is disabled.");
 
             // Only a genuine sub-profile inherits. See ShouldInheritMasterPolicy for what
             // this block did to a main account when it ran there (issue #27): it cleared the
@@ -778,7 +784,6 @@ namespace Jellyfin.Profiles.Controllers
                 // tightening a master's rating never reached profiles it already had.
                 targetPolicy.IsAdministrator = false;
                 targetPolicy.IsHidden = true;
-                targetPolicy.IsDisabled = false;
                 (targetPolicy.MaxParentalRating, targetPolicy.MaxParentalSubRating) = ClampRating(
                     childMaxParentalRating, childMaxParentalSubRating,
                     masterPolicy.MaxParentalRating, masterPolicy.MaxParentalSubRating);
@@ -1027,8 +1032,9 @@ namespace Jellyfin.Profiles.Controllers
                 return BadRequest(DeviceAccessMessage(deviceAccess));
             }
 
-            var remoteIp = HttpContext.Connection.RemoteIpAddress;
-            bool isLocal = remoteIp != null && _networkManager.IsInLocalNetwork(remoteIp);
+            var origin = Auth.RequestNetwork.Read(HttpContext, _networkManager.IsInLocalNetwork);
+            var remoteIp = origin.Address;
+            bool isLocal = origin.IsLocal;
             var ip = remoteIp?.ToString() ?? "127.0.0.1";
             var rateLimitKey = $"{ip}_{request.ProfileId}";
 
@@ -1056,9 +1062,9 @@ namespace Jellyfin.Profiles.Controllers
                 {
                     return BadRequest("Invalid PIN.");
                 }
+                EndPinAttempt(rateLimitKey, request.ProfileId);
             }
 
-            EndPinAttempt(rateLimitKey, request.ProfileId);
             return Ok();
         }
 
@@ -1463,7 +1469,7 @@ namespace Jellyfin.Profiles.Controllers
 
             _logger.LogInformation(
                 "ProfilesPlugin: administrator signed out {UserId} on device {DeviceId}.",
-                request.UserId, request.DeviceId);
+                request.UserId, Auth.LogValue.Clean(request.DeviceId));
 
             return Ok(new { signedOut = devices.Count });
         }
@@ -1757,16 +1763,21 @@ namespace Jellyfin.Profiles.Controllers
                 var targetUserDto = _userManager.GetUserDto(targetUser, string.Empty);
                 var targetPolicy = targetUserDto.Policy;
 
-                // Set parental rating, never above the master's.
-                if (!string.IsNullOrEmpty(request.MaxParentalRating) && int.TryParse(request.MaxParentalRating, out var rating))
+                // Partial clients must not clear a child's restrictions by leaving
+                // fields out. Retain sub-rating when the score itself is unchanged.
+                if (request.HasMaxParentalRating)
                 {
-                    targetPolicy.MaxParentalRating = rating;
+                    int? nextRating = null;
+                    if (!string.IsNullOrEmpty(request.MaxParentalRating))
+                    {
+                        if (!int.TryParse(request.MaxParentalRating, out var rating) || rating < 0)
+                            return BadRequest("Invalid parental rating.");
+                        nextRating = rating;
+                    }
+                    if (targetPolicy.MaxParentalRating != nextRating)
+                        targetPolicy.MaxParentalSubRating = null;
+                    targetPolicy.MaxParentalRating = nextRating;
                 }
-                else
-                {
-                    targetPolicy.MaxParentalRating = null;
-                }
-                targetPolicy.MaxParentalSubRating = null;
 
                 (targetPolicy.MaxParentalRating, targetPolicy.MaxParentalSubRating) = ClampRating(
                     targetPolicy.MaxParentalRating, targetPolicy.MaxParentalSubRating,
@@ -1796,7 +1807,7 @@ namespace Jellyfin.Profiles.Controllers
                     var masterBlocked = masterPolicy.BlockedMediaFolders ?? Array.Empty<Guid>();
                     targetPolicy.BlockedMediaFolders = blockedMediaFolders.Union(masterBlocked).ToArray();
                 }
-                else
+                else if (request.HasEnabledFolders)
                 {
                     targetPolicy.EnableAllFolders = masterPolicy.EnableAllFolders;
                     targetPolicy.EnabledFolders = masterPolicy.EnabledFolders;
@@ -3165,17 +3176,23 @@ namespace Jellyfin.Profiles.Controllers
 
             lock (ConfigLock)
             {
+                var household = config.Mappings.Where(m => m.MasterUserId == masterId).ToList();
+                bool Matches(string? id) => string.Equals(id?.Trim(), request.DeviceId.Trim(), StringComparison.OrdinalIgnoreCase);
+                var owned = config.KnownDevices.Where(d => Matches(d.DeviceId) && d.MasterUserId == masterId).ToList();
+                var listed = household.Any(m => m.AllowedDeviceIds?.Any(Matches) == true);
+                if (owned.Count == 0 && !listed) return BadRequest("Unknown device.");
                 // Forgetting a device also drops it from every whitelist that named it, and an
                 // empty whitelist means "any device". So forgetting the only device a profile
                 // was restricted to would silently make that profile available everywhere —
                 // the exact widening RemoveStaleDevices is written to avoid, arrived at by a
                 // different route. Refuse and say which profiles are in the way; the
                 // administrator can loosen or re-point them deliberately.
-                var wouldUnrestrict = ProfilesLeftUnrestrictedBy(config, new[] { request.DeviceId });
+                var scoped = new PluginConfiguration { Mappings = household };
+                var wouldUnrestrict = ProfilesLeftUnrestrictedBy(scoped, new[] { request.DeviceId.Trim() });
                 if (wouldUnrestrict.Count > 0)
                 {
-                    var names = wouldUnrestrict
-                        .Select(id => _userManager.GetUserById(id)?.Username ?? id.ToString())
+                    var names = household.Where(m => wouldUnrestrict.Contains(m.ProfileUserId))
+                        .Select(m => m.ProfileName)
                         .ToList();
                     return BadRequest(
                         "This is the only device allowed for "
@@ -3183,15 +3200,12 @@ namespace Jellyfin.Profiles.Controllers
                         + ". Allow another device for those profiles first, or clear their device list.");
                 }
 
-                var toRemove = config.KnownDevices
-                    .Where(d => string.Equals(d.DeviceId, request.DeviceId, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                foreach (var d in toRemove)
+                foreach (var d in owned)
                     config.KnownDevices.Remove(d);
 
-                foreach (var mapping in config.Mappings)
+                foreach (var mapping in household)
                     mapping.AllowedDeviceIds?.RemoveAll(id =>
-                        string.Equals(id, request.DeviceId, StringComparison.OrdinalIgnoreCase));
+                        Matches(id));
 
                 Plugin.Instance?.SaveConfiguration();
             }
@@ -3444,7 +3458,7 @@ namespace Jellyfin.Profiles.Controllers
             // Checking it afterwards would make an armed server answer 429 on the sixth
             // attempt while an unarmed one kept answering 400 — the very oracle the matching
             // error messages exist to close.
-            if (!RateLimiter.Panic.TryBegin(ip))
+            if (!RateLimiter.Panic.TryBegin(ip) || !RateLimiter.PanicAll.TryBegin("server"))
             {
                 _logger.LogWarning(
                     "ProfilesPlugin: Emergency disable code rate limit hit from {Ip}. Someone is guessing.", ip);
@@ -3468,8 +3482,8 @@ namespace Jellyfin.Profiles.Controllers
                 "ProfilesPlugin: EMERGENCY DISABLE activated from {Ip} (device '{Device}', client '{Client}'). " +
                 "The profile switcher is now inert and will stay that way until Jellyfin is restarted.",
                 ip,
-                GetAuthorizationParameter("Device") ?? "unknown",
-                GetAuthorizationParameter("Client") ?? "unknown");
+                Auth.LogValue.Clean(GetAuthorizationParameter("Device") ?? "unknown"),
+                Auth.LogValue.Clean(GetAuthorizationParameter("Client") ?? "unknown"));
 
             return Ok(new { Disabled = true });
         }

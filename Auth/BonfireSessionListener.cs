@@ -92,7 +92,7 @@ namespace Jellyfin.Profiles.Auth
                     _logger.LogInformation(
                         "ProfilesPlugin: {User} signed in on device {DeviceId} ({Client}), which is not a "
                         + "Bonfire household, so nothing was noted for its sign-in screen.",
-                        session.UserName, session.DeviceId, session.Client);
+                        LogValue.Clean(session.UserName), LogValue.Clean(session.DeviceId), LogValue.Clean(session.Client));
 
                     // But its television's NAME is noted, so the Quick Connect skip never takes
                     // Quick Connect away from this person because a household owns the same
@@ -103,7 +103,7 @@ namespace Jellyfin.Profiles.Auth
                         _logger.LogInformation(
                             "ProfilesPlugin: {Device} is also used by an account outside any household, so "
                             + "Quick Connect is no longer skipped on televisions of that name.",
-                            session.DeviceName);
+                            LogValue.Clean(session.DeviceName));
                     }
 
                     return;
@@ -144,7 +144,7 @@ namespace Jellyfin.Profiles.Auth
                     _logger.LogInformation(
                         "ProfilesPlugin: device {DeviceId} carries {User}'s name appended to it, so "
                         + "{Bare} was noted as well — that is what this app sends on its sign-in screen.",
-                        session.DeviceId, session.UserName, bare);
+                        LogValue.Clean(session.DeviceId), LogValue.Clean(session.UserName), LogValue.Clean(bare));
                 }
 
                 // Information, not Debug. This is the half of the feature that WRITES, and
@@ -157,7 +157,7 @@ namespace Jellyfin.Profiles.Auth
                 _logger.LogInformation(
                     "ProfilesPlugin: {User} signed in on device {DeviceId} ({Client}); household "
                     + "{Master} noted, so its profiles can be offered on this device's sign-in screen.",
-                    session.UserName, session.DeviceId, session.Client, master);
+                    LogValue.Clean(session.UserName), LogValue.Clean(session.DeviceId), LogValue.Clean(session.Client), master);
             }
             catch (Exception ex)
             {

@@ -187,8 +187,8 @@ namespace Jellyfin.Profiles
                     _logger.LogInformation(
                         "ProfilesPlugin: Quick Connect declined for {Device} ({Client}), a device this "
                         + "server has seen someone sign in on, so the app opens on its PIN field instead.",
-                        qcDevice,
-                        qcClient);
+                        Auth.LogValue.Clean(qcDevice),
+                        Auth.LogValue.Clean(qcClient));
 
                 // The same status and wording Jellyfin itself returns when Quick Connect is
                 // switched off server-wide, so the client is taking a path it already has.

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <BonfireTfm Condition="'$(BonfireTfm)' == ''">net9.0</BonfireTfm>
+    <TargetFramework>$(BonfireTfm)</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Jellyfin.Controller" Version="10.11.5" />
+    <PackageReference Include="Jellyfin.Common" Version="10.11.5" />
+    <PackageReference Include="Jellyfin.Model" Version="10.11.5" />
+    <Reference Include="Jellyfin.Profiles">
+      <HintPath>$(MSBuildThisFileDirectory)..\..\..\bin\Release\$(BonfireTfm)\Jellyfin.Profiles.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

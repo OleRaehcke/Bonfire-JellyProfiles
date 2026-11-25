@@ -28,19 +28,15 @@ namespace Jellyfin.Profiles.Controllers
         /// </summary>
         internal static readonly RateLimiter Panic = new(maxAttempts: 5, windowMinutes: 60);
 
-        /// <summary>
-        /// Per profile, across every address: the web switcher's PIN check. <see cref="Pin"/>
-        /// is keyed on address and profile together, which a caller with more than one
-        /// address (any IPv6 host has billions) simply walks around.
-        /// </summary>
-        internal static readonly RateLimiter PinPerProfile = new(maxAttempts: 10, windowMinutes: 15);
+        /// <summary>Bounds emergency-code guessing and PBKDF2 cost across all addresses.</summary>
+        internal static readonly RateLimiter PanicAll = new(maxAttempts: 200, windowMinutes: 60);
 
         /// <summary>
-        /// Per account, for a PIN typed into another app's sign-in screen. That path is
+        /// Per account, shared by web, management and other clients. The client path is
         /// reachable by anyone who can POST /Users/AuthenticateByName, and Jellyfin's own
         /// lockout does not cover it: <c>LoginAttemptsBeforeLockout</c> is null on every
         /// account Bonfire creates, which Jellyfin reads as "never lock". Keyed on the
-        /// account, not the address, for the same reason as <see cref="PinPerProfile"/>.
+        /// account, not the address, so changing addresses does not buy more guesses.
         /// </summary>
         internal static readonly RateLimiter ClientPin = new(maxAttempts: 5, windowMinutes: 15);
 

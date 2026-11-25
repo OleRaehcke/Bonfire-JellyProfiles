@@ -99,14 +99,14 @@ namespace Jellyfin.Profiles.Auth
             var nameKey = target["Name"] != null ? "Name" : target["name"] != null ? "name" : null;
             if (nameKey == null) return null;
 
-            var was = target[nameKey]?.GetValue<string>();
+            if (target[nameKey] is not JsonValue value || !value.TryGetValue<string>(out var was)) return null;
             if (string.Equals(was, friendly, StringComparison.Ordinal)) return null;
 
             target[nameKey] = friendly;
 
             logger.LogDebug(
                 "ProfilesPlugin: told a client its profile is called {Friendly} rather than {System}.",
-                friendly, was);
+                LogValue.Clean(friendly), LogValue.Clean(was));
 
             return Encoding.UTF8.GetBytes(root.ToJsonString());
         }

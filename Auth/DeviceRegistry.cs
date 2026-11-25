@@ -50,6 +50,9 @@ namespace Jellyfin.Profiles.Auth
     /// </summary>
     public static class DeviceRegistry
     {
+        public const int MaxDeviceIdLength = 1024;
+        public const int MaxDevicesPerHousehold = 200;
+        public const int MaxKnownDevices = 2000;
         /// <summary>
         /// The master account a device belongs to, or <see cref="Guid.Empty"/> if we have no
         /// usable record of it.
@@ -462,7 +465,7 @@ namespace Jellyfin.Profiles.Auth
             deviceId = deviceId?.Trim();
             deviceName = deviceName?.Trim();
             client = client?.Trim();
-            if (string.IsNullOrEmpty(deviceId)) return false;
+            if (string.IsNullOrEmpty(deviceId) || deviceId.Length > MaxDeviceIdLength) return false;
 
             var existing = config.KnownDevices.FirstOrDefault(d =>
                 string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
@@ -519,6 +522,9 @@ namespace Jellyfin.Profiles.Auth
             }
             else
             {
+                if (config.KnownDevices.Count >= MaxKnownDevices
+                    || config.KnownDevices.Count(d => d.MasterUserId == ownerId) >= MaxDevicesPerHousehold)
+                    return false;
                 // First time we've seen this device — persist it.
                 config.KnownDevices.Add(new KnownDevice
                 {

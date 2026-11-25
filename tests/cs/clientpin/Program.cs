@@ -232,7 +232,14 @@ Ok("an account Bonfire has never heard of is refused",
 // the web included, and be left with four digits in front of an account that may
 // administer the server. The provider delegates to Jellyfin's own to keep both — which is
 // also the safety net, because a bug in the PIN path cannot lock anybody out.
-Ok("a master with a PIN opens with that PIN",
+// PIN sign-in is limited to a device already enrolled for this household.
+var enrolledType = asm.GetType("Jellyfin.Profiles.Configuration.KnownDevice", true);
+var enrolled = Activator.CreateInstance(enrolledType);
+enrolledType.GetProperty("DeviceId").SetValue(enrolled, "fixture-device");
+enrolledType.GetProperty("MasterUserId").SetValue(enrolled, MASTER);
+((System.Collections.IList)cfgType.GetProperty("KnownDevices").GetValue(config)).Add(enrolled);
+asm.GetType("Jellyfin.Profiles.Auth.RequestDevice", true).GetMethod("Capture").Invoke(null, new object[] { "fixture-device" });
+Ok("a master with a PIN opens with that PIN on an enrolled device",
    Try(MakeUser(MASTER, "bard"), "9999") == "bard");
 
 Ok("and the wrong PIN does not open it",
@@ -319,11 +326,10 @@ FromDevice("neighbours-tv");
 Ok("and refused from a device belonging to a different household",
    Try(MakeUser(GUEST, "Bardguest"), "") == "!AuthenticationException");
 
-// A PIN is a real credential, so it stands on its own and is not device-bound. Someone
-// away from home entering their PIN on a phone is the case this protects.
+// Four digits do not enroll a stranger's device. A new client uses the account password.
 FromDevice("some-strangers-laptop");
-Ok("a profile WITH a PIN still opens with it from any device",
-   Try(MakeUser(KID, "Bardkids"), "4821") == "Bardkids");
+Ok("even the correct PIN is refused on an unknown device",
+   Try(MakeUser(KID, "Bardkids"), "4821") == "!AuthenticationException");
 Ok("and still refuses the wrong PIN there",
    Try(MakeUser(KID, "Bardkids"), "4822") == "!AuthenticationException");
 
@@ -498,6 +504,8 @@ Console.WriteLine("── Guessing a PIN is limited, per account ─────
 // account Bonfire creates, and Jellyfin reads null as "never lock". So a four-digit PIN
 // sat behind no limit at all, reachable by anything that can POST /Users/AuthenticateByName.
 var rlType = asm.GetType("Jellyfin.Profiles.Controllers.RateLimiter", true);
+Remember("family-tv", MASTER);
+FromDevice("family-tv");
 var limiters = new[] { "ClientPin", "ClientPinDaily" }
     .Select(n => rlType.GetField(n, Any)?.GetValue(null))
     .ToArray();
@@ -515,6 +523,17 @@ Ok("after five wrong PINs, even the right one is refused for a while",
    Try(MakeUser(KID, "Bardkids"), "4821") == "!AuthenticationException");
 ForgetAttempts(KID);
 Ok("and once the window has passed it opens again", Try(MakeUser(KID, "Bardkids"), "4821") == "Bardkids");
+
+var disabledProfile = MakeUser(KID, "Bardkids");
+Jellyfin.Data.UserEntityExtensions.SetPermission(disabledProfile,
+    Jellyfin.Database.Implementations.Enums.PermissionKind.IsDisabled, true);
+Ok("the native PIN provider refuses a disabled profile", Try(disabledProfile, "4821") == "!AuthenticationException");
+var disabledOwner = MakeUser(MASTER, "bard");
+Jellyfin.Data.UserEntityExtensions.SetPermission(disabledOwner,
+    Jellyfin.Database.Implementations.Enums.PermissionKind.IsDisabled, true);
+UserManagerStub.Add(MASTER, disabledOwner);
+Ok("the native PIN provider refuses profiles of a disabled owner", Try(MakeUser(KID, "Bardkids"), "4821") == "!AuthenticationException");
+UserManagerStub.Add(MASTER, MakeUser(MASTER, "bard"));
 
 // Checked and counted as one step. A check followed later by a count let every one of a
 // burst of parallel guesses through, because each passed the check before any failure
@@ -817,7 +836,8 @@ Ok("and it looks like every other refusal",
 // An empty list has always meant "any device". Removing the last entry must not quietly
 // become a lockout.
 allowed.Clear();
-Ok("with no list at all, any device opens it again",
+Remember("some-strangers-laptop", MASTER);
+Ok("with no profile whitelist, an enrolled household device opens it",
    Try(MakeUser(KID, "Bardkids"), "4821") == "Bardkids");
 
 devicesList.Clear();

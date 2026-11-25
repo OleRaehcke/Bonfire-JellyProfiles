@@ -1,4 +1,7 @@
 {
+  "profileForm.devicesUnavailable": "Impossible de charger les appareils. Les restrictions existantes seront conservées.",
+  "profileForm.detailsUnavailable": "Impossible de charger les paramètres du profil. Réessayez.",
+  "profileForm.savedRating": "Classification enregistrée ({rating})",
   "common.cancel": "Annuler",
   "common.confirm": "Confirmer",
   "common.back": "Retour",

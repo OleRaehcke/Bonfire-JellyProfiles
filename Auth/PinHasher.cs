@@ -85,8 +85,10 @@ namespace Jellyfin.Profiles.Auth
             // pbkdf2.sha256$<iterations>$<salt>$<hash>
             var parts = storedHash.Substring(Prefix.Length).Split('$');
             if (parts.Length != 3
-                || !int.TryParse(parts[0], out var iterations)
-                || iterations <= 0)
+                || !int.TryParse(parts[0], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var iterations)
+                || iterations <= 0 || iterations > 10_000_000
+                || parts[1].Length > 88 || parts[2].Length > 88)
             {
                 return PinResult.MalformedHash;
             }
@@ -95,6 +97,9 @@ namespace Jellyfin.Profiles.Auth
             {
                 var salt = Convert.FromBase64String(parts[1]);
                 var expected = Convert.FromBase64String(parts[2]);
+                // Bound both CPU work and derived-key size even for imported hashes.
+                if (salt.Length < 8 || salt.Length > 64 || expected.Length < 16 || expected.Length > 64)
+                    return PinResult.MalformedHash;
                 var actual = Rfc2898DeriveBytes.Pbkdf2(
                     Encoding.UTF8.GetBytes(pin), salt, iterations, HashAlgorithmName.SHA256, expected.Length);
                 return CryptographicOperations.FixedTimeEquals(actual, expected)

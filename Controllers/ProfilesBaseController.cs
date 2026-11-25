@@ -176,7 +176,7 @@ namespace Jellyfin.Profiles.Controllers
                 _logger.LogWarning("ProfilesPlugin: User ID claim not found in User principal.");
                 return null;
             }
-            if (!Guid.TryParse(claim.Value, out var userId))
+            if (!Guid.TryParse(claim.Value, out var userId) || userId == Guid.Empty)
             {
                 _logger.LogWarning("ProfilesPlugin: Failed to parse User ID claim '{Value}' as Guid.", claim.Value);
                 return null;
@@ -243,7 +243,8 @@ namespace Jellyfin.Profiles.Controllers
 
             void Consider(string k, string v)
             {
-                if (found == null && string.Equals(k.Trim(), name, StringComparison.OrdinalIgnoreCase))
+                // Jellyfin assigns repeated keys in order: the last value wins.
+                if (string.Equals(k.Trim(), name, StringComparison.OrdinalIgnoreCase))
                 {
                     found = WebUtility.UrlDecode(v.Trim().Trim('"'));
                 }
@@ -879,6 +880,7 @@ namespace Jellyfin.Profiles.Controllers
             // scoped by ownership. KnownDevices is a single server-wide list, so without this
             // every household would see every other household's hardware.
             var callerId = GetCurrentUserId();
+            if (callerId == null || !Auth.DeviceRegistry.IsHousehold(ReadConfigSnapshot(), callerId.Value)) return;
             var ownerId = callerId == null
                 ? Guid.Empty
                 : Auth.DeviceRegistry.HouseholdOf(Plugin.Instance?.Configuration, callerId.Value);
@@ -957,8 +959,8 @@ namespace Jellyfin.Profiles.Controllers
 
         /// <summary>
         /// Counts one PIN attempt for the web switcher, or returns the 429 to send. Per
-        /// address and profile, and per profile across every address — see
-        /// <see cref="RateLimiter.PinPerProfile"/>. Counted before the PIN is checked, so
+        /// address and profile, plus the account budget shared with every other route.
+        /// Counted before the PIN is checked, so
         /// concurrent guesses cannot all pass together. Pair with <see cref="EndPinAttempt"/>
         /// on success.
         /// </summary>
@@ -969,20 +971,19 @@ namespace Jellyfin.Profiles.Controllers
                 return TooManyAttempts(RateLimiter.Pin, addressKey, "Too many failed PIN attempts.");
             }
 
-            var profileKey = profileId.ToString("N");
-            if (!RateLimiter.PinPerProfile.TryBegin(profileKey))
+            if (!Auth.PinAttemptBudget.TryBegin(profileId))
             {
-                return TooManyAttempts(RateLimiter.PinPerProfile, profileKey, "Too many failed PIN attempts.");
+                return PinBudgetRefusal(profileId);
             }
 
             return null;
         }
 
-        /// <summary>The right PIN, or none needed: both allowances start again.</summary>
+        /// <summary>A supplied PIN matched: both allowances start again.</summary>
         protected static void EndPinAttempt(string addressKey, Guid profileId)
         {
             RateLimiter.Pin.Reset(addressKey);
-            RateLimiter.PinPerProfile.Reset(profileId.ToString("N"));
+            Auth.PinAttemptBudget.Verified(profileId);
         }
 
         /// <summary>
@@ -993,10 +994,9 @@ namespace Jellyfin.Profiles.Controllers
         /// </summary>
         protected bool VerifyMasterPinLimited(string? pin, ProfileMapping masterMapping, PluginConfiguration config, out ActionResult? refusal)
         {
-            var key = "master-pin:" + masterMapping.ProfileUserId.ToString("N");
-            if (!RateLimiter.PinPerProfile.TryBegin(key))
+            if (!Auth.PinAttemptBudget.TryBegin(masterMapping.ProfileUserId))
             {
-                refusal = TooManyAttempts(RateLimiter.PinPerProfile, key, "Too many failed PIN attempts.");
+                refusal = PinBudgetRefusal(masterMapping.ProfileUserId);
                 return false;
             }
 
@@ -1006,9 +1006,18 @@ namespace Jellyfin.Profiles.Controllers
                 return false;
             }
 
-            RateLimiter.PinPerProfile.Reset(key);
+            Auth.PinAttemptBudget.Verified(masterMapping.ProfileUserId);
             refusal = null;
             return true;
+        }
+
+        private ActionResult PinBudgetRefusal(Guid profileId)
+        {
+            var wait = Auth.PinAttemptBudget.RetryAfter(profileId);
+            Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds))
+                .ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                "Too many failed PIN attempts. Try again " + RateLimiter.DescribeWait(wait) + ".");
         }
 
         /// <summary>
@@ -1539,7 +1548,7 @@ namespace Jellyfin.Profiles.Controllers
         {
             var devices = knownDevices
                 .Where(d => d.MasterUserId == masterUserId
-                            || whitelistedDeviceIds.Contains(d.DeviceId))
+                            || (d.MasterUserId == Guid.Empty && whitelistedDeviceIds.Contains(d.DeviceId)))
                 .GroupBy(d => d.DeviceId, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.OrderByDescending(d => d.LastSeen).First())
                 .OrderByDescending(d => d.LastSeen)
@@ -1826,7 +1835,7 @@ namespace Jellyfin.Profiles.Controllers
             {
                 _logger.LogWarning(
                     "ProfilesPlugin: Rejected image for {Context} — '{Header}' is not a format this plugin stores.",
-                    context, header.Length > 64 ? header.Substring(0, 64) : header);
+                    context, Auth.LogValue.Clean(header.Length > 64 ? header.Substring(0, 64) : header));
                 return null;
             }
 
@@ -1974,7 +1983,7 @@ namespace Jellyfin.Profiles.Controllers
                 {
                     _logger.LogWarning(
                         "ProfilesPlugin: Asked for starter avatar '{Avatar}', which is unknown or switched off.",
-                        libraryAvatarId);
+                        Auth.LogValue.Clean(libraryAvatarId));
                     return false;
                 }
 
@@ -2000,7 +2009,7 @@ namespace Jellyfin.Profiles.Controllers
             {
                 _logger.LogWarning(
                     "ProfilesPlugin: Asked for library avatar '{Avatar}', which does not exist.",
-                    libraryAvatarId);
+                    Auth.LogValue.Clean(libraryAvatarId));
                 return false;
             }
 
@@ -2150,7 +2159,7 @@ namespace Jellyfin.Profiles.Controllers
         /// allow-list is intersected with the master's when the master has one, so a sub-profile
         /// can narrow it but never widen it.
         /// </summary>
-        protected (string[] Blocked, string[] Allowed) ResolveTagPolicy(
+        protected internal static (string[] Blocked, string[] Allowed) ResolveTagPolicy(
             UserPolicy masterPolicy,
             IEnumerable<string>? profileBlocked,
             IEnumerable<string>? profileAllowed)
@@ -2170,10 +2179,9 @@ namespace Jellyfin.Profiles.Controllers
                     ? masterAllowedTags
                     : allowed.Where(t => masterAllowedTags.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
 
-                // An empty intersection would hide the profile's entire library. The create/update
-                // endpoints reject that up front; this is the defensive path for a master whose
-                // allow-list changed after the sub-profile was configured.
-                if (allowed.Count == 0) allowed = masterAllowedTags;
+                // Jellyfin treats [] as unrestricted. A disjoint allow-list must
+                // grant nothing, rather than grant the master's entire allow-list.
+                if (allowed.Count == 0) allowed.Add("__bonfire_no_matching_allowed_tags_73c21a92__");
             }
 
             return (blocked.ToArray(), allowed.ToArray());
